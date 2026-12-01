@@ -249,12 +249,16 @@ class ParallelExecutor:
                                             item,
                                         )
                                     except RuntimeError:
-                                        # The pool may already be shutting down (cancellation, or a race
-                                        # with the finally-block shutdown on long runs). Resubmission is a
-                                        # best-effort straggler mitigation, so skip it rather than letting
-                                        # "cannot schedule new futures after shutdown" crash the whole run;
-                                        # the original future is still tracked in futures_set (#9574).
+                                        # The pool is shutting down (e.g. interpreter
+                                        # teardown on long evals). Resubmission is
+                                        # best-effort: skip it rather than crash the
+                                        # whole evaluation with "cannot schedule new
+                                        # futures after shutdown".
                                         continue
+                                    # Mark the resubmission itself as already
+                                    # resubmitted so we honor "at most once per item"
+                                    # even if it later becomes a straggler too.
+                                    resubmitted.add(nf)
                                     futures_map[nf] = (submission_counter, idx, item)
                                     futures_set.add(nf)
                                     submission_counter += 1

@@ -3,8 +3,9 @@ from __future__ import annotations
 import copyreg
 import logging
 import sys
+from collections import ChainMap
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 import cloudpickle
 import orjson
@@ -18,7 +19,7 @@ UNSAFE_PROGRAM_LM_CONFIG_KEYS = frozenset({"api_key", "api_base", "base_url", "m
 AUTH_HEADER_NAMES = frozenset({"authorization", "proxy-authorization", "api-key", "x-api-key", "cookie", "set-cookie"})
 
 
-def _sanitize_program_lm_config(config: dict) -> dict:
+def _sanitize_program_lm_config(config: dict[str, Any]) -> dict[str, Any]:
     """Remove known unsafe values from DSPy-owned LM configuration."""
     sanitized = {key: value for key, value in config.items() if key not in UNSAFE_PROGRAM_LM_CONFIG_KEYS}
     for header_field in ("headers", "extra_headers"):
@@ -30,18 +31,22 @@ def _sanitize_program_lm_config(config: dict) -> dict:
     return sanitized
 
 
+# copyreg.__newobj__ is the pickle protocol-2 constructor; typeshed does not declare it.
+_NEWOBJ = vars(copyreg)["__newobj__"]
+
+
 def _reduce_program_lm(lm):
     # __getstate__ drops the engine lock/store (not picklable); __dict__ would carry them.
     state = lm.__getstate__()
     state["history"] = []
     state["kwargs"] = _sanitize_program_lm_config(state.get("kwargs") or {})
-    return copyreg.__newobj__, (type(lm),), state
+    return _NEWOBJ, (type(lm),), state
 
 
 def _reduce_program_predict(predict):
     state = predict.__getstate__()
     state["config"] = _sanitize_program_lm_config(state.get("config") or {})
-    return copyreg.__newobj__, (type(predict),), state
+    return _NEWOBJ, (type(predict),), state
 
 
 def dump_program(program: Module, file: BinaryIO) -> None:
@@ -50,11 +55,12 @@ def dump_program(program: Module, file: BinaryIO) -> None:
     from dspy.predict.predict import Predict
 
     class ProgramPickler(cloudpickle.CloudPickler):
-        dispatch_table = cloudpickle.CloudPickler.dispatch_table.new_child(
+        dispatch_table = ChainMap(
             {
                 LM: _reduce_program_lm,
                 Predict: _reduce_program_predict,
-            }
+            },
+            dict(cloudpickle.CloudPickler.dispatch_table),
         )
 
     ProgramPickler(file).dump(program)

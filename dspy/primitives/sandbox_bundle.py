@@ -62,6 +62,7 @@ _FORMAT = 3
 # package. A checkout outside a git work tree still bundles it, with its Python source.
 _DSPY_PACKAGE_DATA = (
     "primitives/*.js",
+    "py.typed",
     "clients/model_metadata/snapshot.json.gz",
     "clients/model_metadata/LICENSE",
     "clients/model_metadata/provenance.json",

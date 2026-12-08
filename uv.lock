@@ -924,7 +924,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.5.0" },
     { name = "pyyaml", specifier = ">=6.0.1" },
     { name = "regex", specifier = ">=2023.10.3" },
-    { name = "requests", specifier = ">=2.31.0" },
+    { name = "requests", specifier = ">=2.32.3" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.3.0" },
     { name = "tenacity", marker = "extra == 'litellm'", specifier = ">=8.2.3" },
     { name = "tqdm", specifier = ">=4.66.1" },

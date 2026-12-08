@@ -55,12 +55,13 @@ def dump_program(program: Module, file: BinaryIO) -> None:
     from dspy.predict.predict import Predict
 
     class ProgramPickler(cloudpickle.CloudPickler):
-        dispatch_table = ChainMap(
+        # new_child on the LIVE table: a reducer a library registers during the dump (a lazy import in
+        # __getstate__) must still be found; a dict() snapshot would miss it (codex dspy-1j6-r1 P2).
+        dispatch_table = cast("ChainMap[Any, Any]", cloudpickle.CloudPickler.dispatch_table).new_child(
             {
                 LM: _reduce_program_lm,
                 Predict: _reduce_program_predict,
-            },
-            dict(cloudpickle.CloudPickler.dispatch_table),
+            }
         )
 
     ProgramPickler(file).dump(program)

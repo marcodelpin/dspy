@@ -173,3 +173,46 @@ def test_json_file_loading_works_without_permission(tmp_path):
     new_predict = dspy.Predict("question->answer")
     new_predict.load(json_path)
     assert new_predict.dump_state() == predict.dump_state()
+
+
+class _NeedsLateReducer:
+    """Unpicklable unless a copyreg reducer is registered for it."""
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("cannot pickle _NeedsLateReducer without its registered reducer")
+
+
+def _rebuild_late_reduced():
+    return _NeedsLateReducer()
+
+
+def _reduce_late(obj):
+    return _rebuild_late_reduced, ()
+
+
+class _LateRegisteringModule(dspy.Module):
+    """Registers a copyreg reducer while it is being pickled, like a lazily imported library does."""
+
+    def __init__(self):
+        super().__init__()
+        self.predict = dspy.Predict("question->answer")
+
+    def __getstate__(self):
+        import copyreg
+
+        copyreg.pickle(_NeedsLateReducer, _reduce_late)
+        state = dict(self.__dict__)
+        state["late"] = _NeedsLateReducer()
+        return state
+
+
+def test_save_program_sees_reducers_registered_during_the_dump(tmp_path):
+    import copyreg
+
+    copyreg.dispatch_table.pop(_NeedsLateReducer, None)
+    try:
+        _LateRegisteringModule().save(tmp_path, save_program=True)
+        loaded = dspy.load(tmp_path, allow_pickle=True)
+        assert isinstance(loaded.late, _NeedsLateReducer)
+    finally:
+        copyreg.dispatch_table.pop(_NeedsLateReducer, None)

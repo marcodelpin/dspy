@@ -2857,6 +2857,39 @@ def test_chat_adapter_native_reasoning(_supports_reasoning):
         assert result[0]["reasoning"] == dspy.Reasoning(content="Step-by-step thinking about the capital of France")
 
 
+def test_chat_adapter_parses_headers_without_space_before_closing_brackets():
+    """A model that closes a header as ``## ]]`` without its space (``[[ ## completed ##]]``) still has its fields
+    parsed: the marker is not read as part of the last field's value."""
+
+    class MySignature(dspy.Signature):
+        question: str = dspy.InputField()
+        deck: dict = dspy.OutputField()
+
+    completion = '[[ ## deck ##]]\n{"theme": "ocean", "slides": [{"image": None}]}\n\n[[ ## completed ##]] '
+    parsed = dspy.ChatAdapter().parse(MySignature, completion)
+    assert parsed == {"deck": {"theme": "ocean", "slides": [{"image": None}]}}
+
+
+def test_chat_adapter_parses_completion_marker_on_the_same_line_as_a_value():
+    """The completion marker written at the end of the last field's line (``...}[[ ## completed ## ]]``) is not read as
+    part of that field's value. Header-like text that names no output field, or that sits mid-line, stays in the value."""
+
+    class MySignature(dspy.Signature):
+        question: str = dspy.InputField()
+        deck: dict = dspy.OutputField()
+        note: str = dspy.OutputField()
+
+    completion = (
+        "[[ ## note ## ]]\nsee [[ ## other ## ]]\nend with [[ ## completed ## ]] when done\n"
+        '[[ ## deck ## ]]\n{"slides": [{"title": "A"}]}[[ ## completed ## ]]'
+    )
+    parsed = dspy.ChatAdapter().parse(MySignature, completion)
+    assert parsed == {
+        "deck": {"slides": [{"title": "A"}]},
+        "note": "see [[ ## other ## ]]\nend with [[ ## completed ## ]] when done",
+    }
+
+
 def test_chat_adapter_parses_float_with_underscores():
     """
     This test verifies that ChatAdapter can parse float numbers with underscores.
@@ -3220,12 +3253,17 @@ def test_chat_adapter_raises_when_value_mentions_input_field_marker():
     # input-field marker [[ ## context ## ]].
     completion = (
         "[[ ## next_thought ## ]]\n"
-        "I recall the [[ ## context ## ]] mentioned earlier.[[ ## next_tool_name ## ]]\n"
-        "search\n"
+        "I recall the [[ ## context ## ]] mentioned earlier.[[ ## next_tool_name ## ]] search\n"
         "[[ ## completed ## ]]"
     )
     with pytest.raises(AdapterParseError):
         adapter.parse(ToolSignature, completion)
+    # The same marker at the end of its line is a boundary (#11170), and the mention stays in the value.
+    parsed = adapter.parse(ToolSignature, completion.replace("## ]] search", "## ]]\nsearch"))
+    assert parsed == {
+        "next_thought": "I recall the [[ ## context ## ]] mentioned earlier.",
+        "next_tool_name": "search",
+    }
 
 
 def test_chat_adapter_raises_when_value_mentions_completed_marker():
@@ -3239,12 +3277,14 @@ def test_chat_adapter_raises_when_value_mentions_completed_marker():
     adapter = dspy.ChatAdapter()
     completion = (
         "[[ ## next_thought ## ]]\n"
-        "Once I see [[ ## completed ## ]] I will stop.[[ ## next_tool_name ## ]]\n"
-        "search\n"
+        "Once I see [[ ## completed ## ]] I will stop.[[ ## next_tool_name ## ]] search\n"
         "[[ ## completed ## ]]"
     )
     with pytest.raises(AdapterParseError):
         adapter.parse(ToolSignature, completion)
+    # The same marker at the end of its line is a boundary (#11170), and the mention stays in the value.
+    parsed = adapter.parse(ToolSignature, completion.replace("## ]] search", "## ]]\nsearch"))
+    assert parsed == {"next_thought": "Once I see [[ ## completed ## ]] I will stop.", "next_tool_name": "search"}
 
 
 def test_chat_adapter_raises_on_completed_mention_before_real_sentinel():
@@ -3261,12 +3301,14 @@ def test_chat_adapter_raises_on_completed_mention_before_real_sentinel():
     adapter = dspy.ChatAdapter()
     completion = (
         "[[ ## note ## ]]\n"
-        "lead[[ ## answer ## ]]\n"
-        "The value mentions [[ ## completed ## ]] as text and continues.\n"
+        "lead[[ ## answer ## ]] The value mentions [[ ## completed ## ]] as text and continues.\n"
         "[[ ## completed ## ]]"
     )
     with pytest.raises(AdapterParseError):
         adapter.parse(NoteAnswer, completion)
+    # The same marker at the end of its line is a boundary (#11170), and the mention stays in the value.
+    parsed = adapter.parse(NoteAnswer, completion.replace("## ]] The", "## ]]\nThe"))
+    assert parsed == {"note": "lead", "answer": "The value mentions [[ ## completed ## ]] as text and continues."}
 
 
 def test_chat_adapter_strips_completed_sentinel_glued_to_value():

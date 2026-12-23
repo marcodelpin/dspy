@@ -20,7 +20,8 @@ from dspy.signatures.signature import Signature
 from dspy.utils.callback import BaseCallback
 from dspy.utils.exceptions import AdapterParseError
 
-field_header_pattern = re.compile(r"\[\[ ## (\w+) ## \]\]")
+field_header_pattern = re.compile(r"\[\[ ## (\w+) ##\s*\]\]")
+line_ending_header_pattern = re.compile(field_header_pattern.pattern + r"\s*$")
 
 
 class FieldInfoWithName(NamedTuple):
@@ -213,7 +214,7 @@ class ChatAdapter(Adapter):
         assistant_message_content += "\n\n[[ ## completed ## ]]\n"
         return assistant_message_content
 
-    def _parse_sections_line_start(self, completion: str) -> list[tuple[str | None, str]]:
+    def _parse_sections_line_start(self, signature: type[Signature], completion: str) -> list[tuple[str | None, str]]:
         """Split the completion into (header, value) sections at line-start markers.
 
         Precise: a marker is only recognized as a field boundary when it starts
@@ -223,6 +224,14 @@ class ChatAdapter(Adapter):
         sections: list[tuple[str | None, list[str]]] = [(None, [])]
         for line in completion.splitlines():
             match = field_header_pattern.match(line.strip())
+            if not match and line.rstrip().endswith("]]"):
+                # A header that ends a line after content (`...}[[ ## completed ## ]]`) starts a line of its own, where
+                # it names an output field or the completion marker. A header in the middle of a line stays in the value.
+                found = line_ending_header_pattern.search(line)
+                if found and (found.group(1) in signature.output_fields or found.group(1) == "completed"):
+                    sections[-1][1].append(line[: found.start()])
+                    line = line[found.start() :]
+                    match = field_header_pattern.match(line.strip())
             if match:
                 header = match.group(1)
                 remaining_content = line[match.end() :].strip()
@@ -269,14 +278,15 @@ class ChatAdapter(Adapter):
         # whitespace after it) up front so it is not glued onto the last field's
         # value in a compact response. A `completed` that appears earlier (inside
         # a value) is deliberately left in place so it trips the fallback gate.
-        sentinel = "[[ ## completed ## ]]"
-        sentinel_at = completion.rfind(sentinel)
-        if sentinel_at != -1 and not completion[sentinel_at + len(sentinel) :].strip():
-            completion = completion[:sentinel_at]
+        sentinel = line_ending_header_pattern.search(completion)
+        if sentinel and sentinel.group(1) == "completed":
+            completion = completion[: sentinel.start()]
 
         # Prefer strict line-start parsing: it is precise and correctly ignores
         # marker-like text a field may emit in its own value.
-        fields, error = self._build_fields(signature, completion, self._parse_sections_line_start(completion))
+        fields, error = self._build_fields(
+            signature, completion, self._parse_sections_line_start(signature, completion)
+        )
         if error is not None:
             raise error
         # Optional output fields (a default, a default factory, or a None-admitting

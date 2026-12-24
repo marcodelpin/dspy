@@ -10,7 +10,7 @@ from dspy.adapters.chat_adapter import ChatAdapter, FieldInfoWithName
 from dspy.adapters.types.reasoning import Reasoning
 from dspy.adapters.types.tool import ToolCalls
 from dspy.adapters.utils import (
-    apply_output_field_defaults,
+    _complete_fields,
     format_field_value,
     format_tool_calls,
     get_annotation_name,
@@ -90,10 +90,9 @@ class JSONAdapter(ChatAdapter):
         if "response_format" not in lm.supported_params:
             return
         has_tool_calls = any(field.annotation == ToolCalls for field in signature.output_fields.values())
-
-        if (not self.use_native_function_calling and has_tool_calls) or not lm.supports_response_schema:
-            # We found that structured output mode doesn't work well with dspy.ToolCalls as output field.
-            # So we fall back to json mode if native function calling is disabled and ToolCalls is present.
+        if has_tool_calls or not lm.supports_response_schema:
+            # Structured output does not work well with dspy.ToolCalls as an output field. Open-ended
+            # mappings are found below, while the schema is built.
             lm_kwargs["response_format"] = {"type": "json_object"}
             return
         try:
@@ -112,8 +111,12 @@ class JSONAdapter(ChatAdapter):
         signature: type[Signature],
         inputs: dict[str, Any],
     ) -> type[Signature]:
+        tool_call_field = self._get_tool_call_output_field_name(signature)
         signature = super()._call_preprocess(lm, lm_kwargs, signature, inputs)
-        self._prepare_response_format(lm, lm_kwargs, signature)
+        if tool_call_field and tool_call_field not in signature.output_fields:
+            lm_kwargs["response_format"] = None
+        else:
+            self._prepare_response_format(lm, lm_kwargs, signature)
         return signature
 
     def format_field_structure(self, signature: type[Signature]) -> str:
@@ -185,30 +188,28 @@ class JSONAdapter(ChatAdapter):
                 message="LM response cannot be serialized to a JSON object.",
             )
 
+        outputs = signature.output_fields
         # Some models wrap the payload in a single container key, e.g.
         # {"json": {...}} or {"json_object": {...}} (#8539). Unwrap only when the
         # top level carries none of the expected output fields and the single
         # nested dict does.
-        if len(fields) == 1 and not any(k in fields for k in signature.output_fields):
+        if len(fields) == 1 and not any(k in fields for k in outputs):
             inner = next(iter(fields.values()))
-            if isinstance(inner, dict) and any(k in inner for k in signature.output_fields):
+            if isinstance(inner, dict) and any(k in inner for k in outputs):
                 fields = inner
 
-        fields = {k: v for k, v in fields.items() if k in signature.output_fields}
-
-        # Attempt to cast each value to type signature.output_fields[k].annotation.
+        fields = {k: v for k, v in fields.items() if k in outputs}
         for k, v in fields.items():
-            if k in signature.output_fields:
-                try:
-                    fields[k] = parse_value(v, signature.output_fields[k].annotation)
-                except ValueError as exc:
-                    raise AdapterParseError(
-                        adapter_name=type(self).__name__, signature=signature, lm_response=completion,
-                        message=f"Failed to parse field {k}: {exc}", parsed_result=fields,
-                    ) from exc
+            try:
+                fields[k] = parse_value(v, outputs[k].annotation)
+            except ValueError as exc:
+                raise AdapterParseError(
+                    adapter_name=type(self).__name__, signature=signature, lm_response=completion,
+                    message=f"Failed to parse field {k}: {exc}", parsed_result=fields,
+                ) from exc
 
-        fields = apply_output_field_defaults(signature, fields)
-        if fields.keys() != signature.output_fields.keys():
+        fields = _complete_fields(outputs, fields)
+        if fields.keys() != outputs.keys():
             raise AdapterParseError(
                 adapter_name="JSONAdapter",
                 signature=signature,

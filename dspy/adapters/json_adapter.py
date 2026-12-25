@@ -6,7 +6,7 @@ import json_repair
 import pydantic
 from pydantic.fields import FieldInfo
 
-from dspy.adapters.chat_adapter import ChatAdapter, FieldInfoWithName, _has_output_fields, _type_info
+from dspy.adapters.chat_adapter import ChatAdapter, FieldInfoWithName, _has_output_fields, _StreamBoundary, _type_info
 from dspy.adapters.types.reasoning import Reasoning
 from dspy.adapters.types.tool import ToolCalls
 from dspy.adapters.utils import (
@@ -82,6 +82,10 @@ class JSONAdapter(ChatAdapter):
             use_native_function_calling=use_native_function_calling,
             parallel_tool_calls=parallel_tool_calls,
         )
+
+    @staticmethod
+    def _stream_boundary(field_name: str) -> _StreamBoundary:
+        return _StreamBoundary(f'"{field_name}":', None, ('"', '",', '" ', '"}'), "}")
 
     def _prepare_response_format(self, lm, lm_kwargs, signature):
         """Choose a format before execution; schema fallback never encloses an LM call."""

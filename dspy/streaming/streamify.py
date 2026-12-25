@@ -185,10 +185,7 @@ def streamify(
     elif not iscoroutinefunction(program):
         program = asyncify(program)
 
-    callbacks = list(settings.callbacks)
     status_streaming_callback = StatusStreamingCallback(status_message_provider)
-    if not any(isinstance(c, StatusStreamingCallback) for c in callbacks):
-        callbacks.append(status_streaming_callback)
 
     async def generator(args, kwargs, stream: "MemoryObjectSendStream"):
         # Reset listeners at the start of every top-level call so a listener built once and reused
@@ -196,6 +193,10 @@ def streamify(
         # first call (default allow_reuse=False, #8425).
         for listener in stream_listeners:
             listener.reset()
+        callbacks = list(settings.callbacks or [])
+        if not any(isinstance(c, StatusStreamingCallback) for c in callbacks):
+            callbacks.append(status_streaming_callback)
+
         with settings.context(send_stream=stream, callbacks=callbacks, stream_listeners=stream_listeners):
             prediction = await program(*args, **kwargs)
 

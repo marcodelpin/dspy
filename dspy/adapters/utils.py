@@ -253,46 +253,25 @@ def parse_value(value, annotation):
 
     origin = get_origin(annotation)
 
-    if origin is Literal:
+    if origin is Literal and isinstance(value, str):
         allowed = get_args(annotation)
         if value in allowed:
             return value
 
-        if isinstance(value, str):
-            v = value.strip()
-            if v.endswith("]") and "[" in v:
-                bracket_idx = v.find("[")
-                prefix = v[:bracket_idx]
-                if prefix in ("Literal", "str", "int", "float", "bool", "list", "dict"):
-                    v = v[bracket_idx + 1 : -1]
-            if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'":
-                v = v[1:-1]
+        v = value.strip()
+        if v.endswith("]") and "[" in v:
+            bracket_idx = v.find("[")
+            prefix = v[:bracket_idx]
+            if prefix in ("Literal", "str", "int", "float", "bool", "list", "dict"):
+                v = v[bracket_idx + 1 : -1]
+        if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
 
-            if v in allowed:
-                return v
+        if v in allowed:
+            return v
 
-            for allowed_val in allowed:
-                if isinstance(allowed_val, bool):
-                    if v.lower() == "true":
-                        return True
-                    if v.lower() == "false":
-                        return False
-                elif isinstance(allowed_val, int):
-                    try:
-                        parsed = int(v)
-                        if parsed == allowed_val:
-                            return parsed
-                    except ValueError:
-                        pass
-                elif isinstance(allowed_val, float):
-                    try:
-                        parsed = float(v)
-                        if parsed == allowed_val:
-                            return parsed
-                    except ValueError:
-                        pass
-
-        raise ValueError(f"{value!r} is not one of {allowed!r}")
+        # Coerce string forms of non-string members (e.g. "2" for Literal[1, 2, 3]) below.
+        value = v
 
     if not isinstance(value, str):
         return _type_adapter(annotation).validate_python(value)

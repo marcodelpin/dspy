@@ -26,7 +26,6 @@ import ast
 import asyncio
 import contextlib
 import contextvars
-import copy
 import dataclasses
 import enum
 import functools
@@ -81,6 +80,7 @@ from dspy.primitives.sandbox_serializable import KEEP_IN_DUMP, SandboxSerializab
 from dspy.signatures.field import InputField, OutputField
 from dspy.signatures.signature import _split_signature, make_signature
 from dspy.utils.exceptions import LMError, LMNotConfiguredError
+from dspy.utils.syncify import run_async
 
 logger = logging.getLogger(__name__)
 
@@ -340,8 +340,6 @@ class _NestedInterpreter:
         })
         if hasattr(interpreter, "output_fields"):
             interpreter.output_fields = output_fields
-        if hasattr(interpreter, "_tools_registered"):
-            interpreter._tools_registered = False  # register the tools anew, as RLM does for its interpreters
         self._busy = True
         self._thread.submit(contextvars.copy_context().run, self._run, code, variables)
         return self._next()
@@ -563,9 +561,7 @@ class SandboxSession:
             kwargs = {name: _as_declared(value, declared.get(name)) for name, value in kwargs.items()}
         result = function(**kwargs)
         if asyncio.iscoroutine(result):
-            from dspy.primitives.python_interpreter import _await_in_sync
-
-            result = _await_in_sync(result)
+            result = run_async(result)
         return self._values.encode(result)
 
     def _serve_trace(self, entry: dict[str, Any]) -> None:
@@ -666,17 +662,13 @@ class SandboxSession:
     def _run_adapter(self, call: dict[str, Any], options: dict[str, Any], lm: SandboxLM) -> Any:
         """A predictor call in the sandbox, run here with the host's adapter, as it would run without a sandbox: the
         adapter formats the request with the real types, calls the metered LM and parses the answer. The sandbox
-        sends the signature, the demos and the inputs. An LM the adapter holds itself, like a TwoStepAdapter's
-        extraction model, is metered too."""
+        sends the signature, the demos and the inputs."""
         signature = self._signature(call["signature"])
         # Read as the declared types, as the user's arrive as plain data.
         inputs = {name: _typed(value, signature.input_fields.get(name)) for name, value in self._values.decode(call["inputs"]).items()}
         demos = [dspy.Example(**{name: _typed(value, signature.fields.get(name)) for name, value in self._values.decode(demo).items()})
                  for demo in call.get("demos", ())]
         adapter = self._adapter if self._adapter is not None else _get_adapter()
-        if getattr(adapter, "extraction_model", None) is not None:
-            adapter = copy.copy(adapter)
-            adapter.extraction_model = SandboxLM(adapter.extraction_model, self._reserve, [], refuse_host_files=True)
         if call.get("decisions") is not None:  # a predictor's decision outputs, translated for the host's LM
             adapter = resolve_adapter(lm, adapter, signature, call["decisions"])
         outputs = adapter(lm, lm_kwargs=options, signature=signature, demos=demos, inputs=inputs)

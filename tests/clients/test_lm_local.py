@@ -116,3 +116,8 @@ def test_sft_max_length_kwarg_maps_to_installed_trl():
             pass
 
     assert _sft_max_length_kwarg(OldSFTConfig, 1024) == {"max_seq_length": 1024}
+
+
+@patch.dict("sys.modules", {"sglang": None, "sglang.utils": None})
+def test_kill_unlaunched_lm_without_sglang():
+    LocalProvider.kill(mock.Mock(spec=[]))

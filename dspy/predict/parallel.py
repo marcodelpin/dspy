@@ -1,8 +1,8 @@
 from typing import Any
 
 from dspy.dsp.utils.settings import settings
-from dspy.primitives.base_module import BaseModule
 from dspy.primitives.example import Example
+from dspy.primitives.module import Module
 from dspy.utils.parallelizer import ParallelExecutor
 
 
@@ -97,15 +97,14 @@ class Parallel:
                     f"Invalid example type: {type(example)}, only supported types are Example, dict, list and tuple"
                 )
 
-            # #9201: give each dspy Module sub-call its OWN usage tracker so per-item LM usage attaches
-            # to its result instead of merging into (and being skipped by) an outer track_usage() ambient
-            # tracker. Only for BaseModule sub-calls: a plain callable may legitimately read/write the
-            # ambient tracker itself, which is the upstream Parallel-with-usage-tracker contract, so it
-            # must NOT be nulled out. Top-level Parallel (no ambient tracker) is unaffected either way.
-            if isinstance(module, BaseModule):
-                with settings.context(usage_tracker=None):
-                    return invoke()
-            return invoke()
+            result = invoke()
+            # #9201: attach each item's own LM usage to its result under an outer track_usage() too. The executor
+            # runs every item in a tracker of its own and adds it to the caller's afterwards, so the ambient
+            # tracker here holds this item's usage only; Module.__call__ skips the attachment when one is set.
+            tracker = settings.usage_tracker
+            if settings.track_usage and tracker is not None and isinstance(module, Module):
+                module._set_lm_usage(tracker.get_total_tokens(), result)
+            return result
 
         results = executor.execute(process_pair, exec_pairs)
         if not self.return_failed_examples:

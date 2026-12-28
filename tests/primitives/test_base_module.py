@@ -602,6 +602,54 @@ def test_parallel_inside_module_preserves_per_item_usage():
     results = Outer()(questions=["q1", "q2"])
     for result in results:
         assert result.get_lm_usage()
+
+
+class _Spend(dspy.Module):
+    def forward(self, n):
+        dspy.settings.usage_tracker.add_usage("m", {"total_tokens": n})
+        return dspy.Prediction(n=n)
+
+
+def _tokens(prediction):
+    usage = prediction.get_lm_usage()
+    return usage and usage["m"]["total_tokens"]
+
+
+@pytest.mark.parametrize("num_threads", [1, 3])
+def test_parallel_item_usage_is_set_when_callbacks_run_and_reaches_the_caller(num_threads):
+    from dspy.utils.callback import BaseCallback
+
+    seen = []
+
+    class Reader(BaseCallback):
+        def on_module_end(self, call_id, outputs, exception=None):
+            if isinstance(outputs, dspy.Prediction):
+                seen.append(_tokens(outputs))
+
+    with dspy.context(track_usage=True, callbacks=[Reader()]), dspy.track_usage() as tracker:
+        results = dspy.Parallel(num_threads=num_threads)([(_Spend(), {"n": 2}), (_Spend(), {"n": 3})])
+    assert sorted(seen) == [2, 3]
+    assert [_tokens(r) for r in results] == [2, 3]
+    assert tracker.get_total_tokens()["m"]["total_tokens"] == 5
+
+
+def test_parallel_children_of_a_wrapper_keep_their_own_usage():
+    class Two(dspy.Module):
+        def __call__(self, n):
+            return _Spend()(n=n), _Spend()(n=n + 1)
+
+    class Outer(dspy.Module):
+        def forward(self, n):
+            _Spend()(n=n)
+            return _Spend()(n=n)
+
+    with dspy.context(track_usage=True), dspy.track_usage() as tracker:
+        pair, outer = dspy.Parallel(num_threads=2)([(Two(), {"n": 2}), (Outer(), {"n": 10})])
+    assert [_tokens(p) for p in pair] == [2, 3]
+    assert _tokens(outer) == 20
+    assert tracker.get_total_tokens()["m"]["total_tokens"] == 25
+
+
 def test_forward_guard_does_not_walk_the_stack(monkeypatch):
     import inspect
 

@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 _BatchInput = TypeVar("_BatchInput", bound=Example | dict[str, Any])
 
 
+def _attaches_usage(overrides: dict[str, Any]) -> bool:
+    """Whether this call attaches its LM usage: the outermost module does, and so does each item of a Parallel."""
+    return overrides.get("usage_tracker") is None or bool(overrides.get("attach_item_usage"))
+
+
 class ProgramMeta(type):
     """Metaclass ensuring every ``dspy.Module`` instance is properly initialised."""
 
@@ -102,8 +107,8 @@ class Module(BaseModule, metaclass=ProgramMeta):
         caller_modules.append(self)
 
         with settings.context(caller_modules=caller_modules):
-            if settings.track_usage and thread_local_overrides.get().get("usage_tracker") is None:
-                with track_usage() as usage_tracker:
+            if settings.track_usage and _attaches_usage(thread_local_overrides.get()):
+                with settings.context(attach_item_usage=False), track_usage() as usage_tracker:
                     output = self.forward(*args, **kwargs)
                 tokens = usage_tracker.get_total_tokens()
                 self._set_lm_usage(tokens, output)
@@ -121,8 +126,8 @@ class Module(BaseModule, metaclass=ProgramMeta):
         caller_modules.append(self)
 
         with settings.context(caller_modules=caller_modules):
-            if settings.track_usage and thread_local_overrides.get().get("usage_tracker") is None:
-                with track_usage() as usage_tracker:
+            if settings.track_usage and _attaches_usage(thread_local_overrides.get()):
+                with settings.context(attach_item_usage=False), track_usage() as usage_tracker:
                     output = await self.aforward(*args, **kwargs)
                     tokens = usage_tracker.get_total_tokens()
                     self._set_lm_usage(tokens, output)
